@@ -1,0 +1,77 @@
+---
+# 1. Headless Service，名字改成 redis
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  clusterIP: None
+  ports:
+  - port: 6379
+    targetPort: 6379
+    name: client
+  - port: 16379
+    targetPort: 16379
+    name: gossip
+  selector:
+    app: redis
+---
+# 2. StatefulSet：6 节点（3 主 3 从）
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+spec:
+  serviceName: redis          # 与上面 Service 同名
+  replicas: 6
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+      - name: redis
+        image: redis:latest
+        # 直接命令行传参，不用 ConfigMap
+        command:
+        - redis-server
+        - --cluster-enabled yes
+        - --cluster-config-file /data/nodes.conf
+        - --cluster-node-timeout 5000
+        - --save ""
+        - --appendonly no
+        - --dir /data
+        ports:
+        - containerPort: 6379
+          name: client
+        - containerPort: 16379
+          name: gossip
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        emptyDir: {}   # 无持久化
+---
+# 3. 一次性 Job：自动 meet 并分片
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redis-cluster
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: cluster-init
+        image: redis:7.2-alpine
+        command:
+        - sh
+        - -c
+        - |
+          set -e
+          redis-cli --cluster create redis-1:6379 redis-2:6379 redis-3:6379 redis-4:6379 redis-5:6379 redis-6:6379 --cluster-replicas 1 --cluster-yes
+          echo "Cluster init done! Check with: redis-cli -h $FIRST_IP -c CLUSTER INFO"

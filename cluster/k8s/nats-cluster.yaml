@@ -1,0 +1,71 @@
+# wget http://nats:8222/healthz
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+  labels:
+    app: nats
+spec:
+  clusterIP: None          # Headless
+  publishNotReadyAddresses: true   # 让 DNS 记录提前生成
+  ports:
+  - name: client
+    port: 4222
+    targetPort: 4222
+  - name: cluster
+    port: 6222
+    targetPort: 6222
+  - name: monitor
+    port: 8222
+    targetPort: 8222
+  selector:
+    app: nats
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nats
+spec:
+  serviceName: nats
+  replicas: 3
+  selector:
+    matchLabels:
+      app: nats
+  template:
+    metadata:
+      labels:
+        app: nats
+    spec:
+      containers:
+      - name: nats
+        image: nats:v2.12.2
+        imagePullPolicy: Always
+        command:
+        - nats-server
+        args:
+        - --name=$(POD_NAME)
+        - --port=4222
+        - --http_port=8222
+        - --cluster=nats://0.0.0.0:6222
+        - --cluster_name=nats-cluster
+        - --cluster_advertise=$(POD_NAME).nats:6222
+        - --routes=nats://nats-0.nats:6222,nats://nats-1.nats:6222,nats://nats-2.nats:6222
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        ports:
+        - containerPort: 4222
+          name: client
+        - containerPort: 6222
+          name: cluster
+        - containerPort: 8222
+          name: monitor
+        resources:
+          requests:
+            cpu: 100m
+            memory: 16Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
